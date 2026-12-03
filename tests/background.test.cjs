@@ -44,7 +44,7 @@ test('toolbar icon restores saved state and changes color when toggled', async (
   assert.equal(icons.at(-1)[16], 'icons/off-16.png');
 });
 
-test('TikTok and Facebook tab icons follow their own auto settings', async () => {
+test('removed platform messages are ignored while Facebook keeps its own icon setting', async () => {
   let message;
   const icons = [], titles = [];
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../extension/background.js'), 'utf8'), {
@@ -62,9 +62,7 @@ test('TikTok and Facebook tab icons follow their own auto settings', async () =>
   await new Promise(resolve => setImmediate(resolve));
   message({ type: 'vyro-tab-state', platform: 'tiktok', enabled: false }, { tab: { id: 42 } });
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(icons.at(-1).tabId, 42);
-  assert.equal(icons.at(-1).path[16], 'icons/off-16.png');
-  assert.match(titles.at(-1).title, /TikTok · Đã tắt/);
+  assert.equal(icons.at(-1).tabId, undefined);
   message({ type: 'vyro-tab-state', platform: 'facebook', enabled: false }, { tab: { id: 43 } });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(icons.at(-1).tabId, 43);

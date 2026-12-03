@@ -146,7 +146,7 @@ test('PiP holds its existing window across LIVE and resumes the next regular cli
   app.win.close();
 });
 
-test('TikTok-compatible PiP preserves mute across clips and toggles auto independently of playback', async () => {
+test('Custom PiP preserves mute across clips and toggles auto independently of playback', async () => {
   const app = fixture();
   const first = app.video(); app.setSource(first); await app.open();
   assert.equal(app.api.sourceIdentity(), '/foryou');

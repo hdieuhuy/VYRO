@@ -5,6 +5,23 @@
 - Thiết kế popup VYRO theo hướng tối, gọn, mạnh.
 - Tiếp tục nghiệm thu Facebook Reels beta trên trình duyệt thật.
 
+## [1.9.0] - 2026-12-03
+
+### Removed
+- Gỡ adapter TikTok, content script/quyền chạy trên TikTok, tùy chọn nền tảng và liên kết TikTok trong popup.
+- Không auto-next, skip, xử lý LIVE/bài ảnh hoặc PiP trên TikTok; chặn TikTok cả trong PiP tổng quát.
+- Cài đặt TikTok cũ không còn được đọc/sử dụng. YouTube và Facebook giữ cài đặt độc lập hiện có.
+
+### Added
+- Bao gồm PiP gốc Chrome trên website có video HTML5 từ các bản local 1.8.0/1.8.1 chưa phát hành riêng.
+- Quét player trong iframe được cấp quyền và Shadow DOM mở; cấp quyền host tùy chọn cho origin player qua popup.
+- Phân biệt trang chưa tạo video/cần bấm Play và player nhúng chưa có quyền; chọn đúng frame để mở/đóng PiP.
+
+### Validation / update
+- 90 kiểm tra tự động đạt, gồm hồi quy YouTube/Facebook và xác nhận TikTok không khởi tạo listener/controller hoặc thao tác video.
+- Chưa thử trực tiếp các thay đổi mới trên Chrome thật. Một số player/chính sách iframe có thể chặn PiP.
+- Đóng PiP cũ, Reload extension và tải lại mọi tab TikTok để loại bỏ content script của bản cũ.
+
 ## [1.7.1] - 2026-11-14
 
 ### Added

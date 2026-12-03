@@ -19,18 +19,24 @@ async function setupPopup(platform = 'youtube', connected = true, pipMode = 'cus
     });
     return elements.get(id);
   }
-  vm.runInNewContext(['shortcut.js', 'popup.js'].map(name => fs.readFileSync(path.join(root, name), 'utf8')).join('\n'), {
+  vm.runInNewContext(['shortcut.js', 'universal-pip.js', 'popup.js'].map(name => fs.readFileSync(path.join(root, name), 'utf8')).join('\n'), {
+    URL,
     setInterval: callback => { poll = callback; },
     navigator: { platform: 'MacIntel' },
     document: {
       getElementById: element,
       addEventListener: (type, callback) => { handlers[type] = callback; }
     },
-    chrome: { runtime: { getManifest: () => ({ version: '1.7.1' }) }, tabs: { query: async () => [{ id: 7 }], sendMessage: async () => {
+    chrome: { permissions: { request: async args => { saved.push(args); options.needsGrant = false; return true; } }, runtime: { getManifest: () => ({ version: '1.9.0' }) }, tabs: { query: async () => [{ id: 7, url: options.url }], sendMessage: async () => {
       if (!connected) throw new Error('Content script not loaded');
       return response();
     } }, scripting: { executeScript: async args => {
       injections.push(args);
+      if (args.func.name === 'VyroUniversalPip' || args.func === undefined || !connected) {
+        if (typeof args.args?.[0] === 'boolean') pipOpen = args.args[0];
+        return [{ frameId: 8, result: { pipControl: true, pipOpen, pipCanOpen: !options.needsGrant,
+          candidateArea: 10000, frameOrigins: options.needsGrant ? ['https://player.example/*'] : [] } }];
+      }
       if (options.reject) throw new Error('Permission denied');
       const target = options.missingController ? {} : { VyroPipController: {
         setOpen: async desired => { pipOpen = desired; return { ...response(), ok: true }; }
@@ -38,7 +44,7 @@ async function setupPopup(platform = 'youtube', connected = true, pipMode = 'cus
       target.input = args.args;
       return [{ frameId: 0, result: await vm.runInNewContext('(' + args.func.toString() + ')(...input)', target) }];
     } }, commands: { getAll: async () => [{ name: 'skip-short', shortcut: 'Command+Shift+9' }] }, storage: { local: {
-      get: async () => ({ enabled: true, enabledTikTok: false, enabledFacebook: false }),
+      get: async () => ({ enabled: true, enabledFacebook: false }),
       set: async settings => { saved.push(JSON.parse(JSON.stringify(settings))); }
     } } }
   });
@@ -76,29 +82,12 @@ test('popup records, persists, cancels and restores a custom shortcut', async ()
 });
 
 test('popup reports missing content script and shows loaded build version', async () => {
-  const { element } = await setupPopup('tiktok', false);
-  assert.match(element('build-version').textContent, /1\.7\.1/);
-  assert.match(element('connection-status').textContent, /Chưa kết nối/);
-  assert.match(element('connection-status').textContent, /tải lại tab/);
+  const { element } = await setupPopup('youtube', false);
+  assert.match(element('build-version').textContent, /1\.9\.0/);
+  assert.match(element('connection-status').textContent, /PiP website/);
+  assert.equal(element('pip-toggle').disabled, false);
 });
 
-
-test('popup detects TikTok and saves its auto switch without changing YouTube', async () => {
-  const { element, saved, flush } = await setupPopup('tiktok');
-  assert.equal(element('platform').value, 'tiktok');
-  assert.equal(element('enabled').checked, false);
-  element('enabled').checked = true;
-  await element('enabled').handlers.change();
-  assert.deepEqual(saved.at(-1), { enabledTikTok: true });
-  assert.match(element('status').textContent, /TikTok/);
-  element('platform').value = 'youtube';
-  element('platform').handlers.change();
-  await flush();
-  assert.equal(element('enabled').checked, true);
-  element('enabled').checked = false;
-  await element('enabled').handlers.change();
-  assert.deepEqual(saved.at(-1), { enabled: false });
-});
 
 test('popup detects Facebook Reels and keeps its auto setting separate', async () => {
   const { element, saved, flush } = await setupPopup('facebook');
@@ -109,9 +98,9 @@ test('popup detects Facebook Reels and keeps its auto setting separate', async (
   assert.deepEqual(saved.at(-1), { enabledFacebook: true });
   assert.match(element('status').textContent, /Facebook Reels/);
   assert.match(element('status').textContent, /Reel được tài trợ luôn bật/);
-  element('platform').value = 'tiktok'; element('platform').handlers.change(); await flush();
+  element('platform').value = 'youtube'; element('platform').handlers.change(); await flush();
   element('enabled').checked = true; await element('enabled').handlers.change();
-  assert.deepEqual(saved.at(-1), { enabledTikTok: true });
+  assert.deepEqual(saved.at(-1), { enabled: true });
   element('platform').value = 'facebook'; element('platform').handlers.change(); await flush();
   assert.match(element('status').textContent, /Facebook Reels/);
 });
@@ -160,7 +149,7 @@ test('popup disables PiP when unsupported, disconnected or running an old conten
     assert.equal(app.injections.length, 0);
   }
   const offline = await setupPopup('youtube', false);
-  assert.equal(offline.element('pip-toggle').disabled, true);
+  assert.equal(offline.element('pip-toggle').disabled, false);
 });
 
 test('popup reports missing permissions/controller without claiming PiP opened and permits retry', async () => {
@@ -173,4 +162,31 @@ test('popup reports missing permissions/controller without claiming PiP opened a
     await app.poll();
     assert.match(app.element('pip-control-status').textContent, /Reload VYRO/);
   }
+});
+
+test('universal popup opens/closes only the inspected player frame', async () => {
+  const app = await setupPopup('youtube', false);
+  await app.element('pip-toggle').handlers.click();
+  assert.deepEqual(JSON.parse(JSON.stringify(app.injections.at(-1).target)), { tabId: 7, frameIds: [8] });
+  assert.equal(app.element('pip-toggle').textContent, 'Đóng PiP');
+  await app.element('pip-toggle').handlers.click();
+  assert.equal(app.element('pip-toggle').textContent, 'Mở PiP');
+});
+
+test('universal popup requests only discovered player origins on explicit grant click', async () => {
+  const app = await setupPopup('youtube', false, 'custom', { needsGrant: true });
+  assert.equal(app.element('pip-frame-grant').hidden, false);
+  assert.equal(app.saved.length, 0);
+  await app.element('pip-frame-grant').handlers.click();
+  assert.deepEqual(JSON.parse(JSON.stringify(app.saved[0])), { origins: ['https://player.example/*'] });
+  assert.equal(app.element('pip-frame-grant').hidden, true);
+  assert.equal(app.element('pip-toggle').disabled, false);
+});
+
+test('popup blocks TikTok before probing content scripts or injecting universal PiP', async () => {
+  const app = await setupPopup('youtube', false, 'custom', { url: 'https://www.tiktok.com/@user/video/123' });
+  assert.equal(app.element('pip-toggle').disabled, true);
+  assert.match(app.element('connection-status').textContent, /TikTok đã được gỡ/);
+  await app.element('pip-toggle').handlers.click(); await app.poll();
+  assert.equal(app.injections.length, 0);
 });

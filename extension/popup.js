@@ -8,8 +8,23 @@ let youtubeWatchTab = false;
 const pipToggle = document.getElementById("pip-toggle");
 const pipStatusText = document.getElementById("pip-control-status");
 let pipTabId = null, pipState = null, pipBusy = false, pipRequest = 0, pipError = "";
+let universalMode = false;
+const frameGrant = document.getElementById("pip-frame-grant");
+frameGrant.addEventListener("click", async () => {
+  const origins = pipState?.frameOrigins || [];
+  if (!origins.length || pipBusy) return;
+  frameGrant.disabled = true;
+  try {
+    const granted = await chrome.permissions.request({ origins });
+    pipError = granted ? "" : "Chưa cấp quyền player. Bạn có thể thử lại khi cần.";
+    await refreshPip();
+  } catch { pipError = "Chưa cấp được quyền player. Reload extension rồi thử lại."; }
+  finally { frameGrant.disabled = false; renderPip(pipState); }
+});
 function renderPip(state) {
   pipState = state;
+  frameGrant.hidden = !universalMode || !!state?.pipCanOpen || !state?.frameOrigins?.length;
+  frameGrant.title = (state?.frameOrigins || []).join("\n");
   const available = state?.pipControl === true;
   const open = available && state.pipOpen === true;
   pipToggle.textContent = open ? "Đóng PiP" : "Mở PiP";
@@ -19,13 +34,15 @@ function renderPip(state) {
     ? "Chưa kết nối điều khiển PiP. Reload VYRO và tải lại tab."
     : open ? "Tab hiện tại · PiP đang mở."
     : state.pipCanOpen ? "Tab hiện tại · PiP đã đóng."
-    : "Mở/phát một video được hỗ trợ để dùng PiP.");
+    : state.hint || "Mở/phát một video được hỗ trợ để dùng PiP.");
 }
 async function refreshPip() {
   if (pipTabId === null || pipBusy) return;
   const request = ++pipRequest;
   try {
-    const response = await chrome.tabs.sendMessage(pipTabId, { type: "vyro-status" });
+    const response = universalMode
+      ? await VyroInspectFrames(pipTabId)
+      : await chrome.tabs.sendMessage(pipTabId, { type: "vyro-status" });
     if (request === pipRequest && !pipBusy) renderPip(response);
   } catch {
     if (request === pipRequest && !pipBusy) renderPip(null);
@@ -40,8 +57,8 @@ pipToggle.addEventListener("click", async () => {
   try {
     // Invoke directly from this click, before any awaited tab query/message.
     const results = await chrome.scripting.executeScript({
-      target: { tabId: pipTabId }, world: "ISOLATED",
-      func: open => globalThis.VyroPipController?.setOpen(open) || {
+      target: universalMode ? { tabId: pipTabId, frameIds: [pipState.frameId ?? 0] } : { tabId: pipTabId }, world: "ISOLATED",
+      func: universalMode ? VyroUniversalPip : open => globalThis.VyroPipController?.setOpen(open) || {
         ok: false, error: "Chưa kết nối điều khiển PiP. Reload VYRO và tải lại tab."
       },
       args: [desired]
@@ -49,7 +66,7 @@ pipToggle.addEventListener("click", async () => {
     const result = results?.[0]?.result;
     if (!result?.ok) pipError = result?.error || "Chưa điều khiển được PiP. Hãy tải lại tab rồi thử lại.";
     pipBusy = false;
-    renderPip(result?.pipControl ? result : pipState);
+    renderPip(result?.pipControl ? { ...result, frameId: pipState?.frameId, frameOrigins: result.frameOrigins || pipState?.frameOrigins } : pipState);
   } catch {
     pipError = "Chưa có quyền điều khiển PiP. Reload VYRO, kiểm tra quyền và tải lại tab.";
     pipBusy = false; renderPip(pipState);
@@ -57,8 +74,8 @@ pipToggle.addEventListener("click", async () => {
 });
 setInterval(refreshPip, 1000);
 document.getElementById("build-version").textContent = `Phiên bản ${chrome.runtime.getManifest().version}`;
-const enabledKey = () => selectedPlatform === "tiktok" ? "enabledTikTok" : selectedPlatform === "facebook" ? "enabledFacebook" : "enabled";
-const platformName = () => selectedPlatform === "tiktok" ? "TikTok" : selectedPlatform === "facebook" ? "Facebook Reels" : "YouTube Shorts";
+const enabledKey = () => selectedPlatform === "facebook" ? "enabledFacebook" : "enabled";
+const platformName = () => selectedPlatform === "facebook" ? "Facebook Reels" : "YouTube Shorts";
 const record = document.getElementById("record");
 const reset = document.getElementById("reset-shortcut");
 const value = document.getElementById("shortcut-value");
@@ -88,7 +105,7 @@ async function saveShortcut(next) {
   try {
     await chrome.storage.local.set({ shortcut: next });
     shortcut = next;
-    shortcutStatus.textContent = "Đã lưu · Dùng chung cho YouTube Shorts, TikTok và Facebook Reels.";
+    shortcutStatus.textContent = "Đã lưu · Dùng chung cho YouTube Shorts và Facebook Reels.";
   } catch {
     shortcutStatus.textContent = "Chưa lưu được phím tắt. Vui lòng thử lại.";
   } finally {
@@ -109,7 +126,7 @@ async function loadSettings() {
   const key = enabledKey();
   toggle.disabled = true;
   try {
-    const settings = await chrome.storage.local.get({ enabled: true, enabledTikTok: true, enabledFacebook: true, shortcut: ShortsShortcut.defaults });
+    const settings = await chrome.storage.local.get({ enabled: true, enabledFacebook: true, shortcut: ShortsShortcut.defaults });
     if (request !== settingsRequest) return;
     toggle.checked = settings[key] !== false;
     toggle.disabled = false;
@@ -124,8 +141,22 @@ async function initialize() {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (tab?.id !== undefined) {
-      const response = await chrome.tabs.sendMessage(tab.id, { type: "vyro-status" });
-      if (["youtube", "tiktok", "facebook"].includes(response?.platform)) {
+      if (tab.url && /(^|\.)tiktok\.com$/i.test(new URL(tab.url).hostname)) {
+        renderPip({ pipControl: true, pipOpen: false, pipCanOpen: false, hint: "VYRO không hỗ trợ hoặc thao tác trên TikTok." });
+        connection.textContent = "TikTok đã được gỡ khỏi VYRO.";
+        platformSelect.disabled = false;
+        await loadSettings();
+        return;
+      }
+      pipTabId = tab.id;
+      let response;
+      try { response = await chrome.tabs.sendMessage(tab.id, { type: "vyro-status" }); } catch { /* Other websites have no static content script. */ }
+      if (!response || response.supported === false) {
+        universalMode = true;
+        renderPip(await VyroInspectFrames(tab.id));
+        connection.textContent = "PiP website · Dùng Mở PiP/Đóng PiP cho video trong tab hiện tại.";
+      } else
+      if (["youtube", "facebook"].includes(response?.platform)) {
         pipTabId = tab.id;
         renderPip(response);
         selectedPlatform = response.platform;
@@ -140,7 +171,7 @@ async function initialize() {
     }
   } catch {
     renderPip(null);
-    connection.textContent = "Chưa kết nối được với tab. Nếu đang mở YouTube/TikTok/Facebook: Reload VYRO tại chrome://extensions, cho phép truy cập website và tải lại tab.";
+    connection.textContent = "Chưa kết nối được với tab. Nếu đang mở YouTube/Facebook: Reload VYRO tại chrome://extensions, cho phép truy cập website và tải lại tab.";
   }
   platformSelect.value = selectedPlatform;
   platformSelect.disabled = false;
@@ -148,7 +179,7 @@ async function initialize() {
 }
 initialize();
 platformSelect.addEventListener("change", () => {
-  selectedPlatform = ["youtube", "tiktok", "facebook"].includes(platformSelect.value) ? platformSelect.value : "youtube";
+  selectedPlatform = ["youtube", "facebook"].includes(platformSelect.value) ? platformSelect.value : "youtube";
   loadSettings();
 });
 toggle.addEventListener("change", async () => {

@@ -7,7 +7,6 @@ const source = fs.readFileSync(path.join(__dirname, '../extension/content.js'), 
 const shortcutSource = fs.readFileSync(path.join(__dirname, '../extension/shortcut.js'), 'utf8');
 const youtubePipSource = fs.readFileSync(path.join(__dirname, '../extension/youtube-pip.js'), 'utf8');
 const facebookSource = fs.readFileSync(path.join(__dirname, '../extension/facebook.js'), 'utf8');
-const tiktokSource = fs.readFileSync(path.join(__dirname, '../extension/tiktok.js'), 'utf8');
 
 async function setup(platform = 'youtube') {
   let tick, change, message, clock = 2000, clicks = 0;
@@ -46,7 +45,7 @@ async function setup(platform = 'youtube') {
   };
   const location = { hostname: platform === 'tiktok' ? 'www.tiktok.com' : platform === 'facebook' ? 'www.facebook.com' : 'www.youtube.com',
     pathname: platform === 'tiktok' ? '/@creator/video/123456789' : platform === 'facebook' ? '/reel/123456789/' : '/shorts/one' };
-  const controller = vm.runInNewContext(tiktokSource + '\n' + facebookSource + '\n' + youtubePipSource + '\nVyroYouTubePip.create = () => ({ update() {}, open: async () => { await document.watchVideos?.[0]?.requestPictureInPicture?.(); }, error: () => \"\" });\n' + shortcutSource + '\n' + source + '\nVyroPipController', {
+  const controller = vm.runInNewContext(facebookSource + '\n' + youtubePipSource + '\nVyroYouTubePip.create = () => ({ update() {}, open: async () => { await document.watchVideos?.[0]?.requestPictureInPicture?.(); }, error: () => \"\" });\n' + shortcutSource + '\n' + source + '\nVyroPipController', {
     URLSearchParams, documentPictureInPicture: { requestWindow: async () => ({}) }, location, document: doc, innerWidth: 1200, innerHeight: 800,
     performance: { now: () => clock },
     navigator: { platform: 'MacIntel' },
@@ -57,7 +56,7 @@ async function setup(platform = 'youtube') {
     }; } },
     getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1', overflowY: 'auto' }),
     chrome: { runtime: { sendMessage: async () => {}, onMessage: { addListener: fn => { message = fn; } } }, storage: {
-      local: { get: async () => ({ enabled: true, enabledTikTok: true, enabledFacebook: true }), set: async settings => {
+      local: { get: async () => ({ enabled: true, enabledFacebook: true }), set: async settings => {
         written.push(settings);
         change(Object.fromEntries(Object.entries(settings).map(([key, newValue]) => [key, { newValue }])), 'local');
       } },
@@ -286,171 +285,6 @@ test('native command cannot control a hidden tab without PiP', async () => {
   assert.equal(app.clicks(), 0);
 });
 
-test('TikTok: ended and keyboard skip navigate via TikTok controls', async () => {
-  const app = await setup('tiktok');
-  assert.equal(app.message({ type: 'vyro-status' }).platform, 'tiktok');
-  app.first.emit('ended');
-  assert.equal(app.clicks(), 1);
-  app.advanceClock(1500);
-  app.location.pathname = '/@other/video/987654321';
-  app.first.currentSrc = 'blob:new';
-  assert.equal(app.key(), true);
-  assert.equal(app.clicks(), 2);
-});
-
-test('TikTok: auto-next can be disabled independently; manual skip and PiP remain', async () => {
-  const app = await setup('tiktok');
-  app.setEnabled(false);
-  app.change({ enabled: { newValue: true } }); // YouTube setting must not re-enable TikTok.
-  app.first.emit('ended');
-  assert.equal(app.clicks(), 0);
-  assert.equal(app.message({ type: 'vyro-status' }).enabled, false);
-  assert.equal(app.key(), true);
-  assert.equal(app.clicks(), 1);
-  app.pipOptions().toggleAuto();
-  assert.equal(app.written.at(-1).enabledTikTok, true);
-  assert.equal(app.written.at(-1).enabled, undefined);
-});
-
-test('TikTok: native looping moves next without requiring ended', async () => {
-  const app = await setup('tiktok');
-  app.first.currentTime = 9.9; app.first.emit('timeupdate');
-  app.advanceClock(250);
-  app.first.currentTime = 0.1; app.first.emit('timeupdate');
-  assert.equal(app.clicks(), 1);
-});
-
-test('TikTok: excludes upload pages and pauses navigation at visible login verification', async () => {
-  const app = await setup('tiktok');
-  for (const route of ['/upload']) {
-    app.location.pathname = route;
-    app.tick();
-    assert.equal(app.key(), false);
-    assert.equal(app.message({ type: 'vyro-status' }).supported, false);
-  }
-  app.location.pathname = '/foryou';
-  app.doc.blockers = [{ getBoundingClientRect: () => ({ left: 0, top: 0, right: 500, bottom: 500 }) }];
-  app.tick();
-  assert.equal(app.key(), false);
-  assert.equal(app.clicks(), 0);
-});
-
-test('TikTok auto-next recognizes a JS loop even with seeking and a delayed source timer', async () => {
-  const app = await setup('tiktok');
-  app.first.currentTime = 9.8; app.first.emit('timeupdate');
-  app.advanceClock(2000);
-  app.first.currentTime = 0.05; app.first.seeking = true; app.first.emit('timeupdate');
-  assert.equal(app.clicks(), 1);
-});
-
-test('intentional PiP seek back to the start does not trigger auto-next', async () => {
-  const app = await setup('tiktok');
-  app.first.currentTime = 9.8; app.first.emit('timeupdate');
-  app.pipOptions().onSeek();
-  app.advanceClock(200);
-  app.first.currentTime = 0.05; app.first.seeking = true; app.first.emit('timeupdate');
-  assert.equal(app.clicks(), 0);
-});
-
-test('TikTok auto-next also works in an Explore PiP session without a matching arrow button', async () => {
-  const app = await setup('tiktok');
-  app.location.pathname = '/explore'; app.setPipOpen(true); app.doc.buttons = [];
-  let scrolls = 0;
-  app.renderer.nextElementSibling = {
-    matches: selector => selector.startsWith('article'), querySelector: () => null,
-    scrollIntoView: () => scrolls++
-  };
-  app.first.currentTime = 9.8; app.first.emit('timeupdate');
-  app.advanceClock(200);
-  app.first.currentTime = 0.1; app.first.emit('timeupdate');
-  assert.equal(scrolls, 1);
-});
-
-test('a LIVE route is skipped before PiP update can close the existing window', async () => {
-  const app = await setup('tiktok'); app.setPipOpen(true);
-  const updates = app.pipUpdates();
-  app.location.pathname = '/@streamer/live'; app.tick();
-  assert.equal(app.clicks(), 1);
-  assert.equal(app.pipUpdates(), updates);
-  assert.equal(app.suspensions(), 1);
-  app.tick();
-  assert.equal(app.clicks(), 1); // LIVE navigation has its own cooldown.
-  app.location.pathname = '/@creator/video/123'; app.first.currentSrc = 'blob:regular';
-  app.tick();
-  assert.ok(app.pipUpdates() > updates);
-});
-
-test('LIVE cards without any video are skipped even when ordinary auto-next is off', async () => {
-  const app = await setup('tiktok'); app.setEnabled(false); app.setPipOpen(true);
-  app.doc.videos = []; app.location.pathname = '/foryou';
-  app.doc.cards = [{
-    getBoundingClientRect: () => ({ left: 0, top: 0, right: 500, bottom: 700 }),
-    matches: () => true, querySelector: () => null
-  }];
-  const updates = app.pipUpdates();
-  app.tick();
-  assert.equal(app.clicks(), 1);
-  assert.equal(app.pipUpdates(), updates);
-  assert.equal(app.message({ type: 'vyro-status' }).enabled, false);
-});
-
-test('recognized LIVE playback is paused so it cannot keep playing audio behind PiP', async () => {
-  const app = await setup('tiktok');
-  app.location.pathname = '/foryou';
-  app.first.duration = Infinity; app.first.readyState = 3;
-  app.tick();
-  assert.equal(app.first.paused, true);
-  assert.equal(app.clicks(), 1);
-});
-
-test('a photo URL with no video is skipped without updating or closing PiP', async () => {
-  const app = await setup('tiktok'); app.setPipOpen(true);
-  const updates = app.pipUpdates();
-  app.location.pathname = '/@creator/photo/123456'; app.doc.videos = [];
-  app.tick();
-  assert.equal(app.clicks(), 1);
-  assert.equal(app.pipUpdates(), updates);
-  assert.equal(app.suspensions(), 1);
-  assert.equal(app.message({ type: 'shorts-query-pip' }).pip, true);
-  app.advanceClock(1300);
-  app.location.pathname = '/@creator/photo/654321'; app.tick();
-  assert.equal(app.clicks(), 2);
-  app.location.pathname = '/@creator/video/999'; app.doc.videos = [app.video()]; app.tick();
-  assert.ok(app.pipUpdates() > updates);
-});
-
-test('photo cards in a feed are detected without any media element or photo URL', async () => {
-  const app = await setup('tiktok'); app.setPipOpen(true); app.setEnabled(false);
-  app.location.pathname = '/foryou'; app.doc.videos = [];
-  app.doc.cards = [{
-    getBoundingClientRect: () => ({ left: 0, top: 0, right: 500, bottom: 700 }),
-    matches: selector => selector.includes('photo-mode'), querySelector: () => null
-  }];
-  const updates = app.pipUpdates(); app.tick();
-  assert.equal(app.clicks(), 1);
-  assert.equal(app.pipUpdates(), updates);
-});
-
-test('ordinary photo browsing is left alone when auto-next and PiP are both off', async () => {
-  const app = await setup('tiktok'); app.setEnabled(false);
-  app.location.pathname = '/@creator/photo/123'; app.doc.videos = [];
-  app.tick();
-  assert.equal(app.clicks(), 0);
-});
-
-test('TikTok PiP entry stays available on Explore/search/profile while grid auto-next stays off', async () => {
-  const app = await setup('tiktok');
-  app.doc.buttons = [];
-  for (const route of ['/explore', '/search', '/@creator']) {
-    app.location.pathname = route; app.tick();
-    assert.equal(app.pipOptions().isShorts(), true, route);
-    assert.equal(app.message({ type: 'vyro-status' }).supported, true);
-    assert.equal(app.pipOptions().findVideo(), app.first);
-    app.first.emit('ended');
-    assert.equal(app.clicks(), 0);
-  }
-});
-
 test('Facebook auto-next works on ended/JS loops and stops when disabled', async () => {
   const app = await setup('facebook');
   assert.equal(app.message({ type: 'vyro-status' }).platform, 'facebook');
@@ -676,7 +510,7 @@ test('Facebook skips a plain sponsored label with arbitrary or absent CTA, even 
 });
 
 test('popup controller opens/closes custom PiP on each short-video platform without changing auto or skipping', async () => {
-  for (const platform of ['youtube', 'tiktok', 'facebook']) {
+  for (const platform of ['youtube', 'facebook']) {
     const app = await setup(platform);
     assert.equal(app.message({ type: 'vyro-status' }).pipCanOpen, true, platform);
     const opened = await app.controller.setOpen(true);
@@ -714,4 +548,18 @@ test('popup controller rejects unsupported/no-video/ad opens but still allows cl
   assert.equal((await app.controller.setOpen(true)).ok, false);
   app.doc.videos = [app.first]; app.location.pathname = '/stories/123';
   assert.equal((await app.controller.setOpen(true)).ok, false);
+});
+
+test('removed TikTok host never initializes controls, listeners, settings or navigation', () => {
+  const context = { location: { hostname: 'www.tiktok.com', pathname: '/foryou' },
+    ShortsShortcut: { normalize: () => ({}) } };
+  vm.runInNewContext(source, context);
+  assert.equal(context.VyroPipController, undefined);
+});
+
+test('installable manifest contains no TikTok script or automatic TikTok access', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../extension/manifest.json'), 'utf8'));
+  assert.equal(manifest.content_scripts.some(entry => entry.matches.some(host => host.includes('tiktok'))), false);
+  assert.equal(manifest.content_scripts.some(entry => entry.js.includes('tiktok.js')), false);
+  assert.equal(fs.existsSync(path.join(__dirname, '../extension/tiktok.js')), false);
 });

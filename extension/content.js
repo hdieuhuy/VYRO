@@ -15,24 +15,18 @@
   let shortcut = ShortsShortcut.normalize();
   let pip = null;
   let watchPip = null;
-  let skippingPost = false;
-  let skippedContainer = null;
-  let skippedTarget = null;
-  let skipAttempts = 0;
-  let lastSkippedAttempt = -Infinity;
-  let skippedKind = "LIVE";
-  let skippedIdentity = "";
   let manualSeekUntil = 0;
   let sponsoredSkip = null;
   let lastSponsoredAttempt = -Infinity;
-  const isTikTok = VyroTikTok.isHost(location.hostname);
+  // Defense in depth: never attach listeners/controllers outside supported hosts.
+  if (!/^(www\.)?(youtube|facebook)\.com$/.test(location.hostname)) return;
   const isFacebook = VyroFacebook.isHost(location.hostname);
-  const adapter = isTikTok ? VyroTikTok : isFacebook ? VyroFacebook : null;
-  const platform = isTikTok ? "tiktok" : isFacebook ? "facebook" : "youtube";
-  const enabledKey = isTikTok ? "enabledTikTok" : isFacebook ? "enabledFacebook" : "enabled";
+  const adapter = isFacebook ? VyroFacebook : null;
+  const platform = isFacebook ? "facebook" : "youtube";
+  const enabledKey = isFacebook ? "enabledFacebook" : "enabled";
   const isYouTubeWatch = () => !adapter && VyroYouTubePip.isPage(location);
 
-  const isShorts = () => isTikTok ? VyroTikTok.canOpenPip(location.pathname) : isFacebook ? VyroFacebook.isPage(location.pathname) : /^\/shorts\/[^/]+/.test(location.pathname);
+  const isShorts = () => isFacebook ? VyroFacebook.isPage(location.pathname) : /^\/shorts\/[^/]+/.test(location.pathname);
   const rendererOf = video => video === pip?.video() ? pip.renderer() :
     (adapter ? adapter.container(video) : video.closest("ytd-reel-video-renderer"));
   const hasPip = () => pip?.isOpen() || !!document.pictureInPictureElement;
@@ -89,17 +83,14 @@
 
   function canAdvance(manual = false) {
     if (isFacebook && sponsoredSkip) return isShorts() && canWatch() && !VyroFacebook.blocked(document, visibleArea);
-    if (isTikTok && skippingPost) return canWatch() && !VyroTikTok.blocked(document, visibleArea);
     return (enabled || manual) && isShorts() && canWatch() && active &&
       currentVideo() === active && !isAd(active) &&
-      (manual || !isTikTok || VyroTikTok.canAutoAdvance(location.pathname, document, visibleArea, !!hasPip())) &&
       (!adapter || !adapter.blocked(document, visibleArea)) &&
       (!isFacebook || VyroFacebook.canMount(active));
   }
 
   function nextShort(manual = false) {
     if (isFacebook && handleFacebookSponsored(manual)) return;
-    if (isTikTok && skippingPost) { advancePastUnsupported(); return; }
     if (!canAdvance(manual) || performance.now() - lastAttempt < 1200) return;
     pending = true;
     pendingManual = manual;
@@ -167,59 +158,6 @@
     wasSeeking = active.seeking;
   }
 
-  function advancePastUnsupported() {
-    if (!canWatch() || performance.now() - lastSkippedAttempt < 1200 ||
-      VyroTikTok.blocked(document, visibleArea)) return;
-    if (skipAttempts >= 8) {
-      pip?.suspend?.(`Chưa bỏ qua được ${skippedKind} · Hãy dùng nút tiếp theo ở tab nguồn`);
-      return;
-    }
-    lastSkippedAttempt = performance.now();
-    VyroTikTok.advance({ doc: document, video: sourceVideo(), container: skippedContainer,
-      stage: skipAttempts++ % 3, visibleArea, getStyle: getComputedStyle, pathname: location.pathname });
-  }
-
-  function handleUnsupportedPost() {
-    if (!isTikTok || !canWatch()) return false;
-    const source = sourceVideo();
-    const sourceContainer = source ? rendererOf(source) : null;
-    const routeIsLive = VyroTikTok.isLiveRoute(location.pathname);
-    const routeIsPhoto = VyroTikTok.isPhotoRoute(location.pathname);
-    const visiblePost = VyroTikTok.visibleNonVideoCard(document, visibleArea);
-    const card = visiblePost?.card;
-    const sourceIsLive = !VyroTikTok.isVideoRoute(location.pathname) && VyroTikTok.isLive(sourceContainer, source);
-    const sourceIsPhoto = VyroTikTok.isPhoto(sourceContainer, source);
-    if (!routeIsLive && !routeIsPhoto && !card && !sourceIsLive && !sourceIsPhoto) {
-      skippingPost = false;
-      skippedTarget = null;
-      skipAttempts = 0;
-      return false;
-    }
-    const kind = routeIsPhoto ? "bài ảnh" : routeIsLive ? "LIVE" : visiblePost?.kind || (sourceIsPhoto ? "bài ảnh" : "LIVE");
-    if (kind === "bài ảnh" && !hasPip() && !enabled && !pendingManual) {
-      skippingPost = false;
-      skippedTarget = null;
-      skipAttempts = 0;
-      return false;
-    }
-    const target = routeIsLive || routeIsPhoto ? location.pathname : card || source;
-    const postLink = card?.querySelector?.('a[href*="/photo/"], a[href*="/video/"], a[href*="/live"]');
-    const identity = card?.getAttribute?.('data-id') || card?.getAttribute?.('data-scroll-index') || postLink?.getAttribute?.('href') || "";
-    if (target !== skippedTarget || kind !== skippedKind || identity !== skippedIdentity) {
-      skippedTarget = target; skippedIdentity = identity; skipAttempts = 0;
-    }
-    skippedKind = kind;
-    skippingPost = true;
-    skippedContainer = card || sourceContainer;
-    const media = card?.querySelector?.('video') || ((routeIsLive || routeIsPhoto || sourceIsLive || sourceIsPhoto) ? source : null);
-    if (media && !media.paused) media.pause?.();
-    for (const audio of card?.querySelectorAll?.('audio') || []) audio.pause?.();
-    // Handle non-video posts before PiP route checks or player replacement.
-    pip?.suspend?.(`Đang bỏ qua ${skippedKind}…`);
-    advancePastUnsupported();
-    return true;
-  }
-
   function handleFacebookSponsored(manual = false) {
     if (!isFacebook || !isShorts()) { sponsoredSkip = null; return false; }
     if (!canWatch()) return false;
@@ -251,7 +189,6 @@
   function reconcile() {
     watchPip?.update();
     if (handleFacebookSponsored()) return;
-    if (handleUnsupportedPost()) return;
     pip?.update();
     if (!isShorts() || !canWatch()) {
       if (active) detach();
@@ -291,7 +228,7 @@
   function announceStatus() {
     chrome.runtime.sendMessage({ type: "vyro-tab-state", platform, enabled }).catch(() => {});
   }
-  chrome.storage.local.get({ enabled: true, enabledTikTok: true, enabledFacebook: true, shortcut: ShortsShortcut.defaults }).then(settings => {
+  chrome.storage.local.get({ enabled: true, enabledFacebook: true, shortcut: ShortsShortcut.defaults }).then(settings => {
     enabled = settings[enabledKey] !== false;
     shortcut = ShortsShortcut.normalize(settings.shortcut);
     reconcile();
@@ -302,7 +239,7 @@
   document.addEventListener("visibilitychange", reconcile);
   function onShortcut(event) {
     if (event.repeat || event.isComposing || event.defaultPrevented ||
-      (!isShorts() && !(isTikTok && skippingPost)) || !canWatch() ||
+      !isShorts() || !canWatch() ||
       ShortsShortcut.editing(event) || !ShortsShortcut.matches(event, shortcut)) return;
     reconcile();
     if (!canAdvance(true)) return;
@@ -312,9 +249,7 @@
   }
   document.addEventListener("keydown", onShortcut, true);
   function canMountPipVideo(video) {
-    return isFacebook ? VyroFacebook.canMount(video) && !VyroFacebook.isSponsored(rendererOf(video), visibleArea) : !isTikTok ||
-      (!VyroTikTok.isLiveRoute(location.pathname) && !VyroTikTok.isPhotoRoute(location.pathname) &&
-        !VyroTikTok.isLive(VyroTikTok.container(video), video) && !VyroTikTok.isPhoto(VyroTikTok.container(video), video));
+    return !isFacebook || (VyroFacebook.canMount(video) && !VyroFacebook.isSponsored(rendererOf(video), visibleArea));
   }
   function pipStatus() {
     const native = isYouTubeWatch();
@@ -328,7 +263,7 @@
   }
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (message?.type === "shorts-query-pip") {
-      respond({ pip: (isShorts() || (isTikTok && skippingPost)) && !!hasPip() });
+      respond({ pip: isShorts() && !!hasPip() });
     } else if (message?.type === "shorts-skip-native") {
       reconcile();
       const ok = !!canAdvance(true);

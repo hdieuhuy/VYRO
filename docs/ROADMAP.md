@@ -1,3 +1,5 @@
+> Cập nhật 1.9.0 (2026-12-03): TikTok đã được gỡ khỏi sản phẩm theo yêu cầu; các mục TikTok bên dưới chỉ là kế hoạch lịch sử, không còn áp dụng.
+
 > Cập nhật 1.5.0 local: đã triển khai adapter Facebook Reels, controls PiP, auto-next và phím tắt; chưa nghiệm thu trên Facebook thật. Các giai đoạn/điều kiện bên dưới là kế hoạch, không phải bằng chứng đã đạt. Xem README và CHANGELOG để biết phạm vi bản hiện tại.
 
 # VYRO — kế hoạch thiết kế và mở rộng extension
